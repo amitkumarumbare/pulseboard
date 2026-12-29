@@ -1,21 +1,28 @@
-name: CI
-
-
+name: Matrix
+# Only the button starts this one. Four jobs on every push would be a waste.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 
 permissions:
   contents: read
 
 
-# Jobs run at the same time unless you say otherwise.
 jobs:
-  backend:
-    runs-on: ubuntu-latest
-    # NEW: run every command in this job inside the backend folder.
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    strategy:
+      # Let all jobs finish, even if one fails. The default is to cancel the rest.
+      fail-fast: false
+      # NEW: a matrix is a loop for jobs. 2 systems x 2 versions = 4 jobs.
+      # Quote the versions. Without quotes, YAML would read 3.10 as 3.1.
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.13", "3.14"]
+
+
+    # Each job fills in its own value here.
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: backend
@@ -25,112 +32,10 @@ jobs:
 
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.14"
-          # NEW: caching. Downloaded packages are saved for the next run.
-          # A change in the file below creates a new cache.
-          cache: pip
-          cache-dependency-path: backend/requirements-dev.txt
-
-
-      - name: Install
-        run: python -m pip install -r requirements-dev.txt
-
-
-      - name: Lint
-        run: |
-          ruff check .
-          ruff format --check .
-
-
-      - name: Unit tests
-        run: pytest -m "not integration" --cov=app --cov-report=term --cov-report=html
-
-
-      # NEW: an artifact is a file that you keep after the machine is deleted.
-      # Cache = makes the next run faster. Artifact = a result you want to keep.
-      - name: Save the coverage report
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage-report
-          path: backend/htmlcov
-          if-no-files-found: error
-
-
-  frontend:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v7
-
-
-      # The same idea as above, for another language.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-
-      - run: npm ci
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
-
-
-  # Checks the Terraform code. It needs no AWS account and creates nothing.
-  terraform:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: terraform
-    steps:
-      - uses: actions/checkout@v7
-      - uses: hashicorp/setup-terraform@v4
-      - run: terraform init -backend=false
-      - run: terraform fmt -check
-      - run: terraform validate
-
-
-  integration:
-    # NEW: "needs" sets the order. If backend fails, this job is skipped.
-    needs: backend
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
-    # NEW: a service container. GitHub starts a real PostgreSQL next to the job
-    # and deletes it at the end. This works only on Linux runners.
-    services:
-      postgres:
-        image: postgres:18.7-alpine
-        env:
-          # A throwaway password: this database lives only as long as the job.
-          POSTGRES_PASSWORD: test
-        ports:
-          - 5432:5432
-        # The job waits until this health check passes.
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
-    steps:
-      - uses: actions/checkout@v7
-
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
+          python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
 
 
       - run: python -m pip install -r requirements-dev.txt
-
-
-      - name: Tests against PostgreSQL
-        env:
-          TEST_DATABASE_URL: postgresql+psycopg://postgres:test@localhost:5432/postgres
-        run: pytest -m integration
+      - run: pytest -m "not integration"
